@@ -257,3 +257,38 @@ def test_load_file_does_not_fire_notification_on_success(tmp_path):
     app.paraview_runtime.load_file(str(DATA_DIR / "cube.vtk"))
 
     assert app.state.notification_show is False
+
+
+def test_open_scene_restores_coloring_instead_of_appending_dataset(tmp_path):
+    (tmp_path / "field.vtk").write_text("")
+    (tmp_path / "scene.pvsm").write_text("""
+    <ParaView><ServerManagerState>
+      <ProxyCollection name="sources"><Item id="1"/></ProxyCollection>
+      <Proxy id="1" group="sources" type="LegacyVTKFileReader">
+        <Property name="FileNames"><Element value="/former/run/field.vtk"/></Property>
+      </Proxy>
+      <Proxy id="2" group="views" type="RenderView">
+        <Property name="CameraPosition">
+          <Element value="0"/><Element value="0"/><Element value="3"/>
+        </Property>
+      </Proxy>
+      <Proxy id="3" group="representations" type="UnstructuredGridRepresentation">
+        <Property name="Input"><Proxy value="1"/></Property>
+        <Property name="Visibility"><Element value="1"/></Property>
+        <Property name="Representation"><Element value="Surface"/></Property>
+        <Property name="ColorArrayName">
+          <Element value=""/><Element value=""/><Element value=""/>
+          <Element value="0"/><Element value="sample"/>
+        </Property>
+      </Proxy>
+    </ServerManagerState></ParaView>
+    """)
+    state = SimpleNamespace(selected_file=None)
+    scenes = []
+    handler = make_open_file_handler(str(tmp_path), state, scenes.append)
+    response = _run_handler(handler, _open_request({"file": "scene.pvsm"}))
+    assert response.status == 302
+    assert state.selected_file is None
+    assert scenes[0]["nodes"][0]["filename"] == str((tmp_path / "field.vtk").resolve())
+    assert scenes[0]["nodes"][0]["selected_array"] == "point:sample"
+    assert scenes[0]["camera"]["CameraPosition"] == [0, 0, 3]

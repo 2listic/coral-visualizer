@@ -330,6 +330,14 @@ class ParaViewRuntime:
         self.state.can_edit_active = self.pv_backend.can_edit_active_node()
         self.sync_edit_session_state()
 
+    def load_scene(self, snapshot):
+        """Restore a parsed scene in the current view."""
+        if self.edit_session.active:
+            raise ValueError("Finish the current edit session before opening a scene")
+        self.pv_backend.import_app_state(snapshot)
+        self.update_ui_state()
+        self.render_and_push()
+
     def load_file(self, selected_file):
         """Load a dataset through the ParaView backend and refresh derived state."""
         self.refresh_runtime_message(clear=True)

@@ -20,7 +20,9 @@ if __name__ == "__main__":
         wslink_server.app.router.add_route(
             "GET",
             "/api/open",
-            make_open_file_handler(app.config.data_directory, app.state),
+            make_open_file_handler(
+                app.config.data_directory, app.state, app.paraview_runtime.load_scene
+            ),
         )
 
     app.server.start()

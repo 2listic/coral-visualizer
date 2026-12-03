@@ -17,6 +17,7 @@ from file_operations import FileOperationService
 from file_utils import get_vtk_files_from_data_folder
 from handler_registration import register_app_handlers
 from paraview_runtime import ParaViewRuntime
+from pvsm_scene import read_pvsm_scene
 from runtime_setup import RuntimeContext, create_runtime_context
 from state_setup import initialize_state, resolve_initial_file
 from trame_vtk_patches import apply_all as apply_trame_vtk_patches
@@ -152,7 +153,9 @@ def make_download_handler(data_directory: str):
     return _handle
 
 
-def resolve_requested_vtk_file(data_directory: str, filename: str) -> str:
+def resolve_requested_vtk_file(
+    data_directory: str, filename: str, *, allow_scene=False
+) -> str:
     """Resolve a VTK file only inside the visualizer's configured data directory."""
     root = os.path.realpath(os.path.abspath(data_directory))
     file_value = (filename or "").strip()
@@ -166,15 +169,20 @@ def resolve_requested_vtk_file(data_directory: str, filename: str) -> str:
         inside_root = False
     if not inside_root:
         raise PermissionError("file must remain inside the data directory")
-    if not candidate.lower().endswith(SUPPORTED_VTK_EXTENSIONS):
+    extensions = (
+        (*SUPPORTED_VTK_EXTENSIONS, ".pvsm")
+        if allow_scene
+        else SUPPORTED_VTK_EXTENSIONS
+    )
+    if not candidate.lower().endswith(extensions):
         raise ValueError("unsupported VTK file extension")
     if not os.path.isfile(candidate):
         raise FileNotFoundError(candidate)
     return candidate
 
 
-def make_open_file_handler(data_directory: str, state):
-    """Return a deep-link handler that appends one VTK file to the pipeline."""
+def make_open_file_handler(data_directory: str, state, load_scene=None):
+    """Open a VTK dataset or restore a supported ParaView scene."""
 
     async def _handle(request):
         from aiohttp import web
@@ -185,15 +193,20 @@ def make_open_file_handler(data_directory: str, state):
             selected_file = resolve_requested_vtk_file(
                 data_directory,
                 request.rel_url.query.get("file", ""),
+                allow_scene=load_scene is not None,
             )
+            scene = selected_file.lower().endswith(".pvsm")
+            if scene:
+                load_scene(read_pvsm_scene(selected_file, data_directory))
         except PermissionError as exc:
             return web.Response(status=403, text=str(exc))
         except FileNotFoundError:
-            return web.Response(status=404, text="VTK file not found")
+            return web.Response(status=404, text="Visualization file not found")
         except ValueError as exc:
             return web.Response(status=400, text=str(exc))
 
-        state.selected_file = selected_file
+        if not scene:
+            state.selected_file = selected_file
         prefix = request.path.rsplit("/api/open", 1)[0]
         return web.HTTPFound(prefix or "/")
 

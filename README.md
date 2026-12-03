@@ -371,3 +371,11 @@ python -c "from paraview import simple; help(simple.Show)"
 ```
 
 Replace `simple.Show` with any other symbol (`simple.OpenDataFile`, `simple.ColorBy`, etc.).
+### Opening ParaView scenes from Platform
+
+The `/api/open?file=…` link accepts a ParaView `.pvsm` scene containing a
+single legacy VTK dataset, one render view and one visible dataset
+representation. It restores the dataset's representation, color array and
+camera in the current view. Put the matching dataset under the visualizer's
+data directory. A relocated scene can use the copy beside the state file.
+Open native ParaView for pipelines that use more sources or filters.
