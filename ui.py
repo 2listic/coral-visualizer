@@ -178,7 +178,7 @@ def _build_toolbar(ctrl):
             dense=True,
             hide_details=True,
             classes="ml-2 flex-grow-1",
-            change="pv_set_time(time_values[$event])",
+            change=(ctrl.pv_set_time, "[time_values[$event]]"),
         )
     with vuetify.VBtn(
         small=True,

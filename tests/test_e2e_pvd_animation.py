@@ -36,14 +36,12 @@ def _wait_for_http_ready(url, timeout_s=45):
 def _press_time_slider_key(page, key):
     slider = page.locator("div.v-toolbar__content .v-slider").first
     slider.wait_for(state="visible", timeout=20000)
-    slider.evaluate(
-        """(el) => {
+    slider.evaluate("""(el) => {
             const thumb = el.querySelector("[role='slider']");
             if (thumb) {
                 thumb.focus();
             }
-        }"""
-    )
+        }""")
     page.keyboard.press(key)
 
 
@@ -123,16 +121,20 @@ def test_pvd_animation_state(paraview_server, shared_browser):
                 "total_timesteps": int(match.group(3)),
             }
 
-        def wait_for_time_index(expected, timeout_s=5):
+        def wait_for_time_index(expected, expected_time, timeout_s=5):
             deadline = time.time() + timeout_s
             last = None
             while time.time() < deadline:
                 last = get_time_info()
-                if last["time_index_displayed"] == expected:
+                if (
+                    last["time_index_displayed"] == expected
+                    and last["current_time"] == expected_time
+                ):
                     return last
                 time.sleep(0.1)
             assert last is not None
             assert last["time_index_displayed"] == expected
+            assert last["current_time"] == expected_time
 
         state = get_time_info()
         print(f"DEBUG Initial Time Label: {state}")
@@ -143,13 +145,13 @@ def test_pvd_animation_state(paraview_server, shared_browser):
 
         # Drive the discrete timestep slider through its keyboard-accessible thumb.
         _press_time_slider_key(page, "ArrowRight")
-        wait_for_time_index(2)
+        wait_for_time_index(2, 1.0)
 
         _press_time_slider_key(page, "Home")
-        wait_for_time_index(1)
+        wait_for_time_index(1, 0.0)
 
         _press_time_slider_key(page, "End")
-        wait_for_time_index(4)
+        wait_for_time_index(4, 3.0)
     except Exception as e:
         page.screenshot(path="failure_pvd_animation.png")
         raise e
