@@ -1855,6 +1855,9 @@ class ParaViewBackend:
         if self.source is not None:
             self._sync_view_center(self.source)
         self.view.ResetCamera()
+        if self._native_scene_name:
+            # Read the fitted camera before the proxy synchronizes its focal point.
+            self.view.CenterOfRotation = self.view.GetActiveCamera().GetFocalPoint()
         self.render()
 
     def reset_view(self):
