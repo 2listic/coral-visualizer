@@ -66,6 +66,8 @@ enables Trame hot reload and ParaView view/selection debug logs. Use
 
 > All examples in this README assume `conda activate coral-paraview` is in effect.
 
+For the desktop integration, see [Coral Visualizer in the Coral documentation](https://2listic.github.io/coral/components/coral-visualizer/). The [Coral desktop and workflow platform](https://github.com/2listic/coral) connects to the viewer through its configured URL.
+
 ## Dependency Matrix
 
 Verified on this development machine and in the Docker image on 2026-04-25.
