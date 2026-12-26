@@ -1777,6 +1777,7 @@ def build_ui(server, render_target):
 
                 view = _build_view_widget(render_target, ctrl)
                 ctrl.view_update = view.update
+                ctrl.view_replace = view.replace_view
                 ctrl.view_update_geometry = view.update_geometry
                 ctrl.view_update_image = view.update_image
                 ctrl.view_reset_camera = view.reset_camera

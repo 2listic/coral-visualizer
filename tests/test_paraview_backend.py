@@ -442,6 +442,8 @@ def make_backend():
     )
     backend.pipeline_nodes = []
     backend.active_node_id = None
+    backend._native_sources = []
+    backend._native_scene_name = ""
     backend.data_directory = "/tmp/data"
     backend._filter_counts = {}
     backend.filter_catalog = FakeFilterCatalog()

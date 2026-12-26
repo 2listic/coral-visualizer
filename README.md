@@ -373,3 +373,30 @@ python -c "from paraview import simple; help(simple.Show)"
 ```
 
 Replace `simple.Show` with any other symbol (`simple.OpenDataFile`, `simple.ColorBy`, etc.).
+
+### Opening ParaView scenes from Coral
+
+The Visualizer opens VTK datasets through `/api/open?file=results/mesh.vtu`.
+Opening a ParaView state (`.pvsm`) is disabled by default. To enable it,
+mount a directory of reviewed scenes read-only under the data directory
+and explicitly select it when starting the Visualizer.
+
+```sh
+python app.py --data-directory /deploy/data --trusted-pvsm-directory scenes
+```
+
+With this configuration, `/api/open?file=scenes/organ.pvsm` loads the state
+through ParaView's `LoadState`. The path is relative to the data directory.
+A scene outside `/deploy/data/scenes` is refused even when reached through a
+symbolic link. The directory option accepts either a path relative to the
+data directory or an absolute path within it.
+
+**Only authorize curated states.** A state can contain programmable filters
+that execute on the Visualizer server. Keep uploads and writable workflow
+outputs outside the trusted directory. Use an isolated viewer session.
+
+The state must contain one render view. ParaView restores the camera,
+displays, filters and animation. Place reader datasets under the data
+directory. Relative filenames resolve from the scene's directory. If an
+archived absolute path is unavailable, the Visualizer looks for a file
+with the same basename next to the scene.
