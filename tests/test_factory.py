@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from trame.app import get_server
 
 from app_config import AppConfig
 from constants import ARRAY_SOLID
@@ -198,6 +199,20 @@ def test_open_file_handler_ignores_working_directory(vtk_data_dir, working_direc
     assert state.selected_file == str(vtk_data_dir / "results" / "solution.vtu")
 
 
+def test_open_file_handler_loads_again_when_path_is_already_selected(vtk_data_dir):
+    state = get_server("deep-link-reopen-test", client_type="vue2").state
+    filename = str(vtk_data_dir / "results" / "solution.vtu")
+    state.selected_file = filename
+    loaded = []
+
+    handler = make_open_file_handler(str(vtk_data_dir), state, load_file=loaded.append)
+    response = _run_handler(handler, _open_request({"file": "results/solution.vtu"}))
+
+    assert response.status == 302
+    assert loaded == [filename]
+    assert state.selected_file == filename
+
+
 @pytest.mark.parametrize(
     ("file", "status"),
     [("../outside.vtu", 403), ("/etc/passwd", 400)],
@@ -257,3 +272,139 @@ def test_load_file_does_not_fire_notification_on_success(tmp_path):
     app.paraview_runtime.load_file(str(DATA_DIR / "cube.vtk"))
 
     assert app.state.notification_show is False
+
+
+def test_open_scene_passes_relocated_dataset_and_display_to_paraview(tmp_path):
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    (directory / "field.vtk").touch()
+    (directory / "scene.pvsm").write_text("""
+        <ParaView><ServerManagerState>
+          <ProxyCollection name="sources"><Item id="1"/></ProxyCollection>
+          <Proxy id="1" group="sources" type="LegacyVTKFileReader">
+            <Property name="FileNames"><Element value="/former/run/field.vtk"/></Property>
+          </Proxy>
+          <Proxy id="2" group="views" type="RenderView">
+            <Property name="CameraPosition">
+              <Element value="0"/><Element value="0"/><Element value="3"/>
+            </Property>
+          </Proxy>
+          <Proxy id="3" group="representations" type="UnstructuredGridRepresentation">
+            <Property name="ColorArrayName"><Element value="sample"/></Property>
+          </Proxy>
+        </ServerManagerState></ParaView>
+        """)
+    state = SimpleNamespace(selected_file=None)
+    loaded = []
+    handler = make_open_file_handler(
+        str(tmp_path),
+        state,
+        trusted_pvsm_directory=directory,
+        load_native_scene=lambda path: loaded.append(path.read_text()),
+    )
+    request = _open_request({"file": "scenes/scene.pvsm"})
+    assert _run_handler(handler, request).status == 302
+    assert state.selected_file is None
+    assert str(directory / "field.vtk") in loaded[0]
+    assert 'name="CameraPosition"' in loaded[0]
+    assert 'value="sample"' in loaded[0]
+
+
+def test_native_scene_relocates_both_readers_before_loading(tmp_path):
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    (directory / "solid.pvd").touch()
+    (directory / "flow.pvd").touch()
+    (directory / "organ.pvsm").write_text("""
+        <ParaView><ServerManagerState>
+          <ProxyCollection name="sources"><Item id="1"/><Item id="2"/></ProxyCollection>
+          <Proxy id="1" group="sources" type="PVDReader">
+            <Property name="FileName"><Element value="/former/run/solid.pvd"/></Property>
+          </Proxy>
+          <Proxy id="2" group="sources" type="PVDReader">
+            <Property name="FileName"><Element value="flow.pvd"/></Property>
+          </Proxy>
+          <Proxy id="3" group="filters" type="TubeFilter"/>
+          <Proxy id="4" group="views" type="RenderView"/>
+        </ServerManagerState></ParaView>
+    """)
+    loaded = []
+    state = SimpleNamespace(selected_file=None)
+    handler = make_open_file_handler(
+        str(tmp_path),
+        state,
+        trusted_pvsm_directory=directory,
+        load_native_scene=lambda path: loaded.append(path.read_text()),
+    )
+    request = _open_request({"file": "scenes/organ.pvsm"})
+    assert _run_handler(handler, request).status == 302
+    assert str(directory / "solid.pvd") in loaded[0]
+    assert str(directory / "flow.pvd") in loaded[0]
+    assert 'type="TubeFilter"' in loaded[0]
+    assert state.selected_file is None
+
+    (directory / "flow.pvd").unlink()
+    assert _run_handler(handler, request).status == 404
+    assert len(loaded) == 1
+
+
+@pytest.mark.parametrize(
+    "file", ["outside.pvsm", "scenes/link.pvsm", "scenes/../outside.pvsm"]
+)
+def test_native_loader_is_scoped_to_the_configured_scene_directory(tmp_path, file):
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    outside = tmp_path / "outside.pvsm"
+    outside.touch()
+    (directory / "link.pvsm").symlink_to(outside)
+    loaded = []
+    handler = make_open_file_handler(
+        str(tmp_path),
+        SimpleNamespace(selected_file=None),
+        trusted_pvsm_directory=directory,
+        load_native_scene=loaded.append,
+    )
+    assert _run_handler(handler, _open_request({"file": file})).status == 403
+    assert not loaded
+
+
+def test_native_loader_requires_explicit_directory(vtk_data_dir):
+    (vtk_data_dir / "scene.pvsm").touch()
+    state = SimpleNamespace(selected_file=None)
+    loaded = []
+    handler = make_open_file_handler(
+        str(vtk_data_dir), state, load_native_scene=loaded.append
+    )
+    response = _run_handler(handler, _open_request({"file": "scene.pvsm"}))
+    assert response.status == 403
+    assert "--trusted-pvsm-directory" in response.text
+    assert not loaded
+    assert state.selected_file is None
+
+    request = _open_request({"file": "results/solution.vtu"})
+    assert _run_handler(handler, request).status == 302
+    assert state.selected_file == str(vtk_data_dir / "results/solution.vtu")
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        "<invalid",
+        "<ServerManagerState/>",
+        '<ServerManagerState><Proxy group="views" type="RenderView"/><Proxy group="views" type="RenderView"/></ServerManagerState>',
+    ],
+)
+def test_invalid_scene_is_rejected_before_loading(tmp_path, xml):
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    (directory / "scene.pvsm").write_text(xml)
+    loaded = []
+    handler = make_open_file_handler(
+        str(tmp_path),
+        SimpleNamespace(selected_file=None),
+        trusted_pvsm_directory=directory,
+        load_native_scene=loaded.append,
+    )
+    request = _open_request({"file": "scenes/scene.pvsm"})
+    assert _run_handler(handler, request).status == 400
+    assert not loaded

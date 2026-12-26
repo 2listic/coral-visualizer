@@ -131,6 +131,8 @@ class ParaViewBackend:
         self.view = None
         self.pipeline_nodes: list[PipelineNode] = []
         self.active_node_id = None
+        self._native_sources = []
+        self._native_scene_name = ""
         self.data_directory = (
             os.path.abspath(data_directory) if data_directory else None
         )
@@ -296,6 +298,7 @@ class ParaViewBackend:
 
     def load_file(self, filename):
         """Load a dataset into the current view and make it active."""
+        self._clear_native_sources()
         if self.view is None:
             self.initialize_view()
 
@@ -730,8 +733,73 @@ class ParaViewBackend:
         self.render()
         return True
 
+    def _clear_native_sources(self):
+        for source in reversed(self._native_sources):
+            self.simple.Delete(source)
+        self._native_sources.clear()
+        self._native_scene_name = ""
+
+    def load_native_scene(self, filename):
+        """Restore the saved ParaView view, pipeline, and animation."""
+        from paraview.vtk import VTK_STRING, vtkOutputWindow
+        from paraview.vtk.util.misc import calldata_type
+
+        errors = []
+
+        @calldata_type(VTK_STRING)
+        def capture_error(_caller, _event, message):
+            if not errors:
+                errors.append(message.strip() if message else "VTK pipeline error")
+
+        if self._native_sources:
+            # LoadState can crash when restoring over a previously imported view.
+            self.simple.ResetSession()
+            self._native_sources.clear()
+        previous_sources = list(self.simple.GetSources().values())
+        diagnostics = vtkOutputWindow.GetInstance()
+        observer = diagnostics.AddObserver("ErrorEvent", capture_error)
+        try:
+            # Keep the existing pipeline alive until LoadState replaces its view.
+            # Clearing the view's active pipeline first can crash ParaView during import.
+            self.simple.LoadState(str(filename))
+            self._native_sources = list(self.simple.GetSources().values())
+            views = self.simple.GetRenderViews()
+            if errors or len(views) != 1:
+                raise RuntimeError(
+                    errors[0] if errors else "ParaView did not restore one render view"
+                )
+            self.view = views[0]
+            self.view.MakeRenderWindowInteractor(True)
+            self.simple.SetActiveView(self.view)
+            self._native_sources = [
+                source
+                for source in self._native_sources
+                if source not in previous_sources
+            ]
+            for source in reversed(previous_sources):
+                self.simple.Delete(source)
+            self.pipeline_nodes.clear()
+            self.active_node_id = None
+            self._native_scene_name = os.path.basename(filename)
+            time = self.get_time_state()
+            if time["time_values"]:
+                self.set_time(time["time_values"][time["time_index"]])
+            self.simple.Render(self.view)
+            if errors:
+                raise RuntimeError(errors[0])
+        except Exception:
+            self._native_sources = list(self.simple.GetSources().values())
+            self._clear_native_sources()
+            self.pipeline_nodes.clear()
+            self.active_node_id = None
+            self.initialize_view()
+            raise
+        finally:
+            diagnostics.RemoveObserver(observer)
+
     def clear_pipeline(self):
         """Delete every pipeline node and reset the active selection."""
+        self._clear_native_sources()
         for node in list(reversed(self.pipeline_nodes)):
             if self._find_node(node["id"]) is not None:
                 self.delete_node(node["id"])
@@ -1787,6 +1855,9 @@ class ParaViewBackend:
         if self.source is not None:
             self._sync_view_center(self.source)
         self.view.ResetCamera()
+        if self._native_scene_name:
+            # Read the fitted camera before the proxy synchronizes its focal point.
+            self.view.CenterOfRotation = self.view.GetActiveCamera().GetFocalPoint()
         self.render()
 
     def reset_view(self):
@@ -3296,9 +3367,11 @@ class ParaViewBackend:
             return {
                 "pipeline_items": [],
                 "active_pipeline_item": None,
-                "active_source_label": "",
+                "active_source_label": self._native_scene_name,
                 "active_source_type": "",
-                "active_source_kind": "Reader Type",
+                "active_source_kind": (
+                    "ParaView scene" if self._native_scene_name else "Reader Type"
+                ),
                 "active_parent_label": "",
                 "source_path": "",
                 "point_arrays": [],
@@ -3321,6 +3394,7 @@ class ParaViewBackend:
                 "color_bar_visible": False,
                 "orientation_axes_visible": self._orientation_axes_visible(),
                 "categorical_coloring": False,
+                **(self.get_time_state() if self._native_sources else {}),
             }
 
         data_information = source.GetDataInformation()
@@ -3727,6 +3801,8 @@ class ParaViewBackend:
         """Set the current time in the animation scene."""
         scene = self.simple.GetAnimationScene()
         scene.AnimationTime = float(time_value)
+        if self._native_sources and self.view is not None:
+            self.view.ViewTime = scene.AnimationTime
         self._clear_surface_selection_helper()
         self._boundary_cache.clear()
 

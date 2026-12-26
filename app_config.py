@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from diagnostics import set_devtools_enabled
 
@@ -14,6 +15,7 @@ class AppConfig:
     data_directory: str
     devtools_enabled: bool
     show_experimental_filters: bool
+    trusted_pvsm_directory: str | None = None
 
 
 def configure_app():
@@ -27,11 +29,24 @@ def configure_app():
         sys.argv.append("--hot-reload")
         os.environ["TRAME_HOT_RELOAD"] = "1"
 
+    data_directory = Path(args.data_directory).resolve()
+    trusted_directory = None
+    if args.trusted_pvsm_directory:
+        trusted_directory = (data_directory / args.trusted_pvsm_directory).resolve()
+        if (
+            not trusted_directory.is_relative_to(data_directory)
+            or not trusted_directory.is_dir()
+        ):
+            parser.error(
+                "--trusted-pvsm-directory must be a directory inside --data-directory"
+            )
+
     return AppConfig(
         file=args.file,
-        data_directory=os.path.abspath(args.data_directory),
+        data_directory=str(data_directory),
         devtools_enabled=devtools_enabled,
         show_experimental_filters=not args.hide_experimental_filters,
+        trusted_pvsm_directory=str(trusted_directory) if trusted_directory else None,
     )
 
 
@@ -54,6 +69,10 @@ def _build_parser():
         "--data-directory",
         default="./data",
         help="Directory containing input/output VTK files (default: ./data)",
+    )
+    parser.add_argument(
+        "--trusted-pvsm-directory",
+        help="Directory under the data root whose curated ParaView states can load natively.",
     )
     parser.add_argument(
         "--devtools",

@@ -46,6 +46,10 @@ class ViewControllerProxy:
         )
         return self._ctrl.view_update_geometry(*args, **kwargs)
 
+    def replace(self, view):
+        """Bind the browser widget to the render view restored by ParaView."""
+        return self._ctrl.view_replace(view)
+
     def set_remote_rendering(self, *args, **kwargs):
         """Switch VtkRemoteLocalView rendering mode when available."""
         if not hasattr(self._ctrl, "view_set_remote_rendering"):

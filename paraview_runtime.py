@@ -27,6 +27,7 @@ class ParaViewRuntime:
         edit_session: EditSession,
         output_window: vtkStringOutputWindow | None,
         call_view_update: Callable[[], None],
+        call_view_replace: Callable[[object], None] | None = None,
     ):
         self.state = state
         self.pv_backend: ParaViewBackend = pv_backend
@@ -35,6 +36,7 @@ class ParaViewRuntime:
         self.edit_session: EditSession = edit_session
         self.output_window: vtkStringOutputWindow | None = output_window
         self.call_view_update: Callable[[], None] = call_view_update
+        self.call_view_replace = call_view_replace
         self.output_offset = 0
 
     def render_and_push(self):
@@ -329,6 +331,23 @@ class ParaViewRuntime:
         )
         self.state.can_edit_active = self.pv_backend.can_edit_active_node()
         self.sync_edit_session_state()
+
+    def load_native_scene(self, filename):
+        """Replace the current native scene and rebind the viewport."""
+        if self.edit_session.active:
+            raise ValueError("Finish the current edit session before opening a scene")
+        self.refresh_runtime_message(clear=True)
+        try:
+            self.pv_backend.load_native_scene(filename)
+        finally:
+            if self.call_view_replace is not None:
+                self.call_view_replace(self.pv_backend.view)
+            self.state.selected_file = ""
+            self.state.time_playing = False
+            self.state.has_boundary = False
+            self.state.selection_count = 0
+            self.update_ui_state()
+            self.render_and_push()
 
     def load_file(self, selected_file):
         """Load a dataset through the ParaView backend and refresh derived state."""

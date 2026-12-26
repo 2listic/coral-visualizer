@@ -442,6 +442,8 @@ def make_backend():
     )
     backend.pipeline_nodes = []
     backend.active_node_id = None
+    backend._native_sources = []
+    backend._native_scene_name = ""
     backend.data_directory = "/tmp/data"
     backend._filter_counts = {}
     backend.filter_catalog = FakeFilterCatalog()
@@ -1054,6 +1056,21 @@ def test_save_active_data_falls_back_to_savedata_for_non_dataset_vtk(
     backend.save_active_data(str(output))
 
     assert calls == [(str(output), source)]
+
+
+def test_reset_camera_centers_rotation_on_the_fitted_native_scene():
+    backend = make_backend()
+    backend._native_scene_name = "liver.pvsm"
+    scene_center = (1.0, 2.0, 3.0)
+    camera = SimpleNamespace(focal_point=(-1.0, -2.0, -3.0))
+    backend.view.ResetCamera = lambda: setattr(camera, "focal_point", scene_center)
+    backend.view.GetActiveCamera = lambda: SimpleNamespace(
+        GetFocalPoint=lambda: camera.focal_point
+    )
+
+    backend.reset_camera()
+
+    assert backend.view.CenterOfRotation == scene_center
 
 
 def test_reset_view_updates_camera_from_bounds():

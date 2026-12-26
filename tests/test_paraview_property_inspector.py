@@ -302,6 +302,74 @@ def test_array_selection_options_include_none_filter_vectors_and_preserve_unknow
     assert {"text": "MaterialID (Cell)", "value": "CELLS:MaterialID"} in scalar_options
 
 
+def test_tube_radius_exposes_aliased_array_properties_and_applies_selection():
+    def array_property(fields):
+        prop = make_property("ArraySelectionProperty", data=["POINTS", fields[0]])
+        domain = SimpleNamespace(
+            GetNumberOfStrings=lambda: len(fields),
+            GetString=fields.__getitem__,
+            GetNoneString=lambda: "",
+        )
+        prop.SMProperty = FakeSMProperty()
+        prop.SMProperty.GetDomain = {"array_list": domain}.get
+        return prop
+
+    scalars = array_property(["pressure", "radius_m"])
+    vectors = array_property(["velocity"])
+    variation = make_property(
+        "EnumerationProperty",
+        data="Off",
+        available=["Off", "By Absolute Scalar"],
+    )
+    sides = make_property("VectorProperty", data=6)
+    sides.SMProperty = FakeSMProperty()
+    proxy = FakeProxy(
+        {
+            "Scalars": scalars,
+            "Vectors": vectors,
+            "VaryRadius": variation,
+            "NumberofSides": sides,
+        },
+        {
+            "SelectInputScalars": scalars.SMProperty,
+            "SelectInputVectors": vectors.SMProperty,
+            "VaryRadius": FakeSMProperty(),
+            "NumberOfSides": sides.SMProperty,
+        },
+        xml_name="TubeFilter",
+    )
+
+    inspector = ParaViewPropertyInspector()
+    properties = inspector.collect_proxy_properties(proxy)
+    assert [item["name"] for item in properties] == [
+        "VaryRadius",
+        "Scalars",
+        "Vectors",
+        "NumberofSides",
+    ]
+    mode, scalar_field, vector_field, side_count = properties
+    assert scalar_field["options"] == [
+        {"text": "None", "value": "__none__"},
+        {"text": "pressure (Point)", "value": "POINTS:pressure"},
+        {"text": "radius_m (Point)", "value": "POINTS:radius_m"},
+    ]
+    assert vector_field["options"] == [
+        {"text": "None", "value": "__none__"},
+        {"text": "velocity (Point)", "value": "POINTS:velocity"},
+    ]
+
+    mode["pending_value"] = "By Absolute Scalar"
+    scalar_field["pending_value"] = "POINTS:radius_m"
+    inspector.apply_proxy_property_changes(proxy, properties)
+    assert variation.GetData() == "By Absolute Scalar"
+    assert scalars.GetData() == ["POINTS", "radius_m"]
+    assert type(sides.GetData()) is int and sides.GetData() == 6
+
+    side_count["pending_value"] = "9"
+    inspector.apply_proxy_property_changes(proxy, properties)
+    assert type(sides.GetData()) is int and sides.GetData() == 9
+
+
 def test_property_helper_methods_cover_boolean_domains_and_array_coercion():
     inspector = ParaViewPropertyInspector()
     sm_property = FakeSMProperty(domains=[FakeDomain("vtkSMBooleanDomain")])

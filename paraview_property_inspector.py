@@ -15,9 +15,7 @@ class ParaViewPropertyInspector:
         for name in proxy.ListProperties():
             prop = proxy.GetProperty(name)
             type_name = type(prop).__name__
-            sm_property = (
-                proxy.SMProxy.GetProperty(name) if proxy.SMProxy is not None else None
-            )
+            sm_property = self._server_manager_property(proxy, name, prop)
 
             if type_name == "InputProperty":
                 continue
@@ -91,6 +89,16 @@ class ParaViewPropertyInspector:
             ]
         return properties
 
+    @staticmethod
+    def _server_manager_property(proxy, name, prop):
+        # Python names such as Tube.Scalars may differ from the server manager
+        # names. The wrapper already points to the exact property.
+        sm_property = getattr(prop, "SMProperty", None)
+        if sm_property is not None:
+            return sm_property
+        if proxy.SMProxy is not None:
+            return proxy.SMProxy.GetProperty(name)
+
     def apply_proxy_property_changes(self, proxy, properties):
         """Apply edits for a list of generated property descriptors."""
         if proxy is None:
@@ -111,22 +119,23 @@ class ParaViewPropertyInspector:
 
             if item["type"] == "ProxySelectionProperty":
                 current_value = getattr(target_proxy, property_name)
-                current = self._normalize_property_value(
-                    item["type"],
-                    (
-                        current_value.SMProxy.GetXMLName()
-                        if hasattr(current_value, "SMProxy")
-                        and current_value.SMProxy is not None
-                        else current_value
-                    ),
-                )
+                if (
+                    hasattr(current_value, "SMProxy")
+                    and current_value.SMProxy is not None
+                ):
+                    current_value = current_value.SMProxy.GetXMLName()
             else:
                 prop = target_proxy.GetProperty(property_name)
                 if prop is None or not hasattr(prop, "SetData"):
                     continue
-                current = self._normalize_property_value(item["type"], prop.GetData())
+                current_value = prop.GetData()
+            current = self._normalize_property_value(item["type"], current_value)
             pending = item.get("pending_value")
-            normalized_pending = self._coerce_property_value(item["type"], pending)
+            if current == pending:
+                continue
+            normalized_pending = self._coerce_property_value(
+                item["type"], pending, current_value
+            )
             normalized_pending_ui = self._normalize_property_value(
                 item["type"], normalized_pending
             )
@@ -188,7 +197,10 @@ class ParaViewPropertyInspector:
 
         prefix_label = humanize_paraview_name(name)
         for child_name in value.ListProperties():
-            child_sm_property = value.SMProxy.GetProperty(child_name)
+            child_prop = value.GetProperty(child_name)
+            child_sm_property = self._server_manager_property(
+                value, child_name, child_prop
+            )
             if child_sm_property is None:
                 continue
             visibility = child_sm_property.GetPanelVisibility()
@@ -200,7 +212,6 @@ class ParaViewPropertyInspector:
             ):
                 continue
 
-            child_prop = value.GetProperty(child_name)
             child_type = type(child_prop).__name__
             if child_type in {"ProxyProperty", "InputProperty"}:
                 continue
@@ -300,6 +311,7 @@ class ParaViewPropertyInspector:
             "DiffuseColor": 7,
         }
         source_priority = {
+            "VaryRadius": -1,
             "PointArrayStatus": 0,
             "CellArrayStatus": 1,
             "TimeArray": 2,
@@ -323,7 +335,7 @@ class ParaViewPropertyInspector:
         return source_priority.get(name, 100)
 
     @staticmethod
-    def _coerce_property_value(type_name, value):
+    def _coerce_property_value(type_name, value, current_value=None):
         """Coerce UI values into a representation suitable for ParaView properties."""
         if type_name == "ArrayListProperty":
             if value is None:
@@ -343,14 +355,17 @@ class ParaViewPropertyInspector:
         if type_name == "VectorProperty":
             if value in ("", None):
                 return value
+            if isinstance(current_value, (list, tuple)):
+                current_value = next(iter(current_value), None)
+            convert = int if type(current_value) is int else float
             if isinstance(value, str) and "," in value:
                 parts = [part.strip() for part in value.split(",")]
                 try:
-                    return [float(part) for part in parts if part != ""]
+                    return [convert(part) for part in parts if part != ""]
                 except (TypeError, ValueError):
                     return value
             try:
-                return float(value)
+                return convert(value)
             except (TypeError, ValueError):
                 return value
         return value
@@ -385,6 +400,28 @@ class ParaViewPropertyInspector:
 
     def _array_selection_options(self, proxy, name, value):
         """Build selection options for ParaView array-selection properties."""
+        options = [{"text": "None", "value": "__none__"}]
+        sm_proxy = getattr(proxy, "SMProxy", None)
+        if (
+            sm_proxy is not None
+            and sm_proxy.GetXMLName() == "TubeFilter"
+            and name in {"Scalars", "Vectors"}
+        ):
+            prop = proxy.GetProperty(name)
+            sm_property = self._server_manager_property(proxy, name, prop)
+            if sm_property is not None:
+                # The Tube domains only contain eligible point arrays for
+                # each mode. Cell arrays do not drive the tube radius.
+                domain = sm_property.GetDomain("array_list")
+                if domain is not None:
+                    for index in range(domain.GetNumberOfStrings()):
+                        field = domain.GetString(index)
+                        if field and field != domain.GetNoneString():
+                            options.append(
+                                {"text": f"{field} (Point)", "value": f"POINTS:{field}"}
+                            )
+                    return options
+
         data_information = None
         if proxy is not None:
             info_source = proxy
@@ -393,10 +430,9 @@ class ParaViewPropertyInspector:
             if hasattr(info_source, "GetDataInformation"):
                 data_information = info_source.GetDataInformation()
         if data_information is None:
-            return [{"text": "None", "value": "__none__"}]
+            return options
 
         want_vectors = name in {"Vectors", "OrientationArray"}
-        options = [{"text": "None", "value": "__none__"}]
         for association, info in (
             ("POINTS", data_information.GetPointDataInformation()),
             ("CELLS", data_information.GetCellDataInformation()),
